@@ -1,0 +1,6 @@
+work/
+out/
+rust/target/
+build.log
+*.p2v
+*.nro
