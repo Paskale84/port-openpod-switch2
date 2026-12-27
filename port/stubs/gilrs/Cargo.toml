@@ -1,0 +1,7 @@
+[package]
+name = "gilrs"
+version = "0.11.99"
+edition = "2024"
+description = "The part of gilrs that open-pod uses, on libnx's pad (Switch 2 port)"
+
+[dependencies]
