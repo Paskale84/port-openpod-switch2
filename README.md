@@ -10,7 +10,7 @@ and applies the changes. **No game files are included.** You need your own copy 
 ## Features
 
 - The game with its menus, music and films
-- 4K (3840x2160) when docked, 1080p otherwise (handheld mode is untested)
+- 4K (3840x2160) when docked, 1080p in handheld mode
 - A new "Hood" camera view, showing the car: press **-** once during a race
 - Single controller
 
