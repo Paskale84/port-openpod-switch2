@@ -21,5 +21,5 @@ target_link_libraries(openpod
     ${SDL2_STATIC_LDFLAGS} m)
 target_link_options(openpod PRIVATE -Wl,--wrap=pthread_create)
 
-nx_generate_nacp(${CMAKE_BINARY_DIR}/openpod.nacp NAME "open-pod" AUTHOR "wberger, Switch 2 port" VERSION "1.3.0")
+nx_generate_nacp(${CMAKE_BINARY_DIR}/openpod.nacp NAME "open-pod" AUTHOR "wberger, Switch 2 port" VERSION "1.3.3")
 nx_create_nro(openpod OUTPUT ${CMAKE_BINARY_DIR}/openpod.nro NACP ${CMAKE_BINARY_DIR}/openpod.nacp)

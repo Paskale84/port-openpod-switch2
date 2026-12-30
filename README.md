@@ -12,10 +12,20 @@ and applies the changes. **No game files are included.** You need your own copy 
 - The game with its menus, music and films
 - 4K (3840x2160) when docked, 1080p in handheld mode
 - A new "Hood" camera view, showing the car: press **-** once during a race
+- All the cars in the car menu, with no need to swap them: the eight of the races, then the others
+- **L** and **R** turn the pages of the track menu and change the car; a line on the screen says where you are
+- Vibration with sides: a hit is felt in the hand of the side it comes from, grass and dirt under the wheels that are on them
+- Right stick: down looks behind, left and right to the sides
+- Tracks and cars that the game's own lists do not name, as those of POD Gold, are added to the menus (see below)
 - Single controller
 
 Not available: internet races, second controller. Antialiasing is requested but the driver
 refused it at 4K, so the game falls back to none.
+
+## Download
+
+The program ready to use, `openpod.nro`, is in the [releases](https://github.com/Paskale84/port-openpod-switch2/releases).
+The films still have to be converted from your own copy: see below.
 
 ## Build
 
@@ -35,6 +45,19 @@ sudo bash convert-videos.sh "/mnt/c/GOG Games/POD GOLD"   # -> out/Video/*.p2v
 | `DATA` folder from the game | `/switch/openpod/DATA/` |
 | `out/Video/*.p2v` | `/switch/openpod/DATA/BINARY/Video/`, next to the `.avi` files |
 
+## Adding tracks and cars
+
+Copy the files into the `DATA` folder; the program finds them at the next start.
+
+| What | Folder | Files |
+|---|---|---|
+| Track | `DATA/BINARY/CIRCUITS/` | `NAME.BL4`, and `NAME.BL3` if there is one |
+| Car | `DATA/BINARY/VOITURES/` | `NAME.BV4`, and `NAME.BV3` if there is one |
+| Picture for the menu | `DATA/BINARY/MIMG/` | `NAME.IMG`, optional |
+| Sounds of a track | `DATA/BINARY/RESSON/` | `NAME.MEG`, optional |
+
+`log.txt` lists what was added, and why a file was left out. The computer drivers keep the eight race cars.
+
 ## Options
 
 Files in `/switch/openpod/`, read at start:
@@ -42,6 +65,8 @@ Files in `/switch/openpod/`, read at start:
 | File | Effect |
 |---|---|
 | `1080p` (empty) | Keep 1080p in the dock |
+| `novibra.txt` (empty) | No vibration |
+| `rumble.txt` | Vibration strength in percent: one number, `100` is normal |
 | `noaa` (empty) | Do not request antialiasing |
 | `hood.txt` | Hood camera: three numbers, `back height tilt` (default `1.8 1.5 0.12`) |
 
