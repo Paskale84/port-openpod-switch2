@@ -418,28 +418,35 @@ replace("feel.rs", "apps/game/src/feel.rs")
 edit(main, "mod display;\n", "mod display;\nmod feel;\n")
 edit("apps/game/src/session.rs", "        self.drive_cars();\n        self.camera_events();\n",
      "        self.drive_cars();\n        if run == TickRun::First && !self.humans.is_empty() {\n"
-     "            crate::feel::tick(&self.cars[PLAYER]);\n        }\n        self.camera_events();\n")
+     "            for (player, car) in self.cars[..self.humans.len()].iter().enumerate() {\n"
+     "                crate::feel::tick(player, car);\n            }\n        }\n        self.camera_events();\n")
 edit("apps/game/src/session/views.rs",
      "        let view = &self.viewers[view].view;\n        view.0.lerp(&view.1, self.clock.interpolation_alpha())\n",
      '''        let viewer = &self.viewers[view];
         let shown = viewer.view.0.lerp(&viewer.view.1, self.clock.interpolation_alpha());
-        if view != 0 || viewer.watched != PLAYER || self.humans.is_empty() {
+        let player = viewer.watched;
+        if viewer.owner != Some(player) || player >= self.humans.len() {
             return shown;
         }
         // The right stick turns the picture about the car; on the bonnet, about the eye.
         let pivot = if viewer.camera.mode == CameraMode::Bonnet {
             shown.pos
         } else {
-            glam::Vec3::from(self.car_pose(PLAYER).chassis)
+            glam::Vec3::from(self.car_pose(player).chassis)
         };
-        crate::feel::looked(shown, pivot)
+        crate::feel::looked(player, shown, pivot)
 ''')
 loop = "apps/game/src/race_loop.rs"
 edit(loop, "        renderer.update_trails(&self.session);\n",
-     '''        let racing = !(self.session.humans[PLAYER].race.as_ref())
-            .is_some_and(|race| race.progress.finish_time.is_some());
-        let stick = host.peripherals.pads.right_stick();
-        crate::feel::frame(stick, frame_micros as f32 / MICROS_PER_SECOND, racing);
+     '''        // One player: every controller is theirs; two: each their own.
+        gilrs::racing(self.session.humans.len() as i32);
+        for (player, human) in self.session.humans.iter().enumerate() {
+            let racing = !(human.race.as_ref())
+                .is_some_and(|race| race.progress.finish_time.is_some());
+            let stick = host.peripherals.pads.right_stick(player);
+            let seconds = frame_micros as f32 / MICROS_PER_SECOND;
+            crate::feel::frame(player, stick, seconds, racing);
+        }
         renderer.update_trails(&self.session);
 ''')
 edit(loop, "            return Ok(None);\n        };\n        // *Port:* a session's race is left",
@@ -447,10 +454,10 @@ edit(loop, "            return Ok(None);\n        };\n        // *Port:* a sessi
 edit(loop, "    speakers.new_race();\n    log::info!(\"audio: {} underruns\"",
      "    crate::feel::stop();\n    speakers.new_race();\n    log::info!(\"audio: {} underruns\"")
 edit(pads, "    /// A pad's button went down this frame: films end.\n",
-     '''    /// Switch 2 port: the right stick, right and up positive.
-    pub(crate) fn right_stick(&self) -> (f32, f32) {
+     '''    /// Switch 2 port: a player's right stick, right and up positive.
+    pub(crate) fn right_stick(&self, player: usize) -> (f32, f32) {
         (self.gilrs.as_ref())
-            .and_then(|gilrs| gilrs.gamepads().next())
+            .and_then(|gilrs| gilrs.gamepads().nth(player))
             .map_or((0.0, 0.0), |(_, pad)| {
                 (
                     pad.value(GilrsAxis::RightStickX),
@@ -533,3 +540,60 @@ edit(loop, "    // The loading screen while the race loads, then until its bar i
 edit("apps/game/src/demo.rs", "    let style = setup.style;\n", "    let style = crate::look::fitted(data, setup.style, Some(&setup.track), &[]);\n")
 edit("apps/game/src/menu_views.rs", "                    let newest = self.car.newest();\n",
      "                    let style = crate::look::fitted(data, style, None, &[file.as_str()]);\n                    let newest = self.car.newest();\n")
+
+# A second controller for the split screen. A player without a pad in controls.toml gets one: player
+# 2 the actions as player 1 has them, on the second pad; player 1 the shoulders and the left stick.
+inputs = "apps/game/src/input.rs"
+edit(inputs, "pub(crate) fn load_bindings<S: AssetSource>(data: &GameData<S>) -> Bindings {\n",
+     """pub(crate) fn load_bindings<S: AssetSource>(data: &GameData<S>) -> Bindings {
+    with_pads(saved_bindings(data))
+}
+
+/// Switch 2 port: each player's pad, where none is bound.
+fn with_pads(mut bindings: Bindings) -> Bindings {
+    use open_pod_input::{Action, Direction, PadAxis, PadButton, Source};
+    let pad = |number| Pad {
+        uuid: *b"switch2-pad-0001",
+        number,
+    };
+    let usual = |action, pad| match action {
+        Action::Accelerate => Source::PadButton { pad, button: PadButton::RightTrigger },
+        Action::Brake => Source::PadButton { pad, button: PadButton::LeftTrigger },
+        Action::GearUp => Source::PadButton { pad, button: PadButton::RightBumper },
+        Action::GearDown => Source::PadButton { pad, button: PadButton::LeftBumper },
+        Action::TurnLeft => Source::PadAxis {
+            pad,
+            axis: PadAxis::LeftStickX,
+            direction: Direction::Negative,
+        },
+        Action::TurnRight => Source::PadAxis {
+            pad,
+            axis: PadAxis::LeftStickX,
+            direction: Direction::Positive,
+        },
+    };
+    for (player, number) in Player::ALL.into_iter().zip([1, 2]) {
+        let has_pad = Action::ALL.into_iter().any(|action| {
+            (bindings.source(player, action)).is_some_and(|source| source.pad().is_some())
+        });
+        if has_pad || bindings.player_of_pad(pad(number)).is_some() {
+            continue;
+        }
+        for action in Action::ALL {
+            let source = match bindings.source(Player::One, action) {
+                Some(Source::PadButton { button, .. }) if player == Player::Two => {
+                    Source::PadButton { pad: pad(number), button }
+                }
+                Some(Source::PadAxis { axis, direction, .. }) if player == Player::Two => {
+                    Source::PadAxis { pad: pad(number), axis, direction }
+                }
+                _ => usual(action, pad(number)),
+            };
+            bindings.bind(player, action, source);
+        }
+    }
+    bindings
+}
+
+fn saved_bindings<S: AssetSource>(data: &GameData<S>) -> Bindings {
+""")

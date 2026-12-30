@@ -49,7 +49,10 @@ struct Feel {
     turn: f32,
 }
 
-static FEEL: Mutex<Feel> = Mutex::new(Feel {
+/// The players of this console.
+const PLAYERS: usize = 2;
+
+const STILL: Feel = Feel {
     kicks: [Kick {
         shake: Shake {
             low: 0.0,
@@ -63,9 +66,11 @@ static FEEL: Mutex<Feel> = Mutex::new(Feel {
     }; 2],
     gear: None,
     turn: 0.0,
-});
+};
 
-fn feel() -> MutexGuard<'static, Feel> {
+static FEEL: Mutex<[Feel; PLAYERS]> = Mutex::new([STILL; PLAYERS]);
+
+fn feel() -> MutexGuard<'static, [Feel; PLAYERS]> {
     FEEL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -198,57 +203,61 @@ fn turned(view: &View, pivot: Vec3, turn: f32) -> View {
     }
 }
 
-/// A tick of the race: from the session, for the player's own car.
-pub(crate) fn tick(car: &Car) {
-    feel().tick(car, open_pod_physics::TICK_DT.to_f32());
-}
-
-/// A frame of the race: the stick read, the motors told. `driving` ends when the race is over for
-/// the player.
-pub(crate) fn frame(stick: (f32, f32), seconds: f32, driving: bool) {
-    let mut feel = feel();
-    feel.look(if driving { stick } else { (0.0, 0.0) }, seconds);
-    let [left, right] = if driving {
-        feel.hands()
-    } else {
-        [Shake::default(); 2]
-    };
-    drop(feel);
-    send(left, right);
-}
-
-/// Out of the race, or its pause: still hands, and the view on the road.
-pub(crate) fn stop() {
-    let mut feel = feel();
-    feel.kicks = [Kick::default(); 2];
-    feel.ground = [Shake::default(); 2];
-    feel.gear = None;
-    feel.turn = 0.0;
-    drop(feel);
-    send(Shake::default(), Shake::default());
-}
-
-/// The view as the stick turns it about the car.
-pub(crate) fn looked(view: View, pivot: Vec3) -> View {
-    let turn = feel().turn;
-    if turn == 0.0 {
-        return view;
+/// A tick of the race: from the session, for a player's own car.
+pub(crate) fn tick(player: usize, car: &Car) {
+    if let Some(feel) = feel().get_mut(player) {
+        feel.tick(car, open_pod_physics::TICK_DT.to_f32());
     }
-    turned(&view, pivot, turn)
+}
+
+/// A frame of the race for a player: the stick read, the motors told. `driving` ends when the race
+/// is over for them.
+pub(crate) fn frame(player: usize, stick: (f32, f32), seconds: f32, driving: bool) {
+    let hands = {
+        let mut all = feel();
+        let Some(feel) = all.get_mut(player) else {
+            return;
+        };
+        feel.look(if driving { stick } else { (0.0, 0.0) }, seconds);
+        if driving {
+            feel.hands()
+        } else {
+            [Shake::default(); 2]
+        }
+    };
+    send(player, hands);
+}
+
+/// Out of the race, or its pause: still hands, and the view on the road; each controller is its
+/// player's again.
+pub(crate) fn stop() {
+    *feel() = [STILL; PLAYERS];
+    for player in 0..PLAYERS {
+        send(player, [Shake::default(); 2]);
+    }
+    gilrs::racing(0);
+}
+
+/// A player's view as their stick turns it about the car.
+pub(crate) fn looked(player: usize, view: View, pivot: Vec3) -> View {
+    match feel().get(player).map(|feel| feel.turn) {
+        Some(turn) if turn != 0.0 => turned(&view, pivot, turn),
+        _ => view,
+    }
 }
 
 #[cfg(not(test))]
-fn send(left: Shake, right: Shake) {
+fn send(player: usize, [left, right]: [Shake; 2]) {
     #[allow(unsafe_code)]
     unsafe extern "C" {
-        fn nx_rumble(left_low: f32, left_high: f32, right_low: f32, right_high: f32);
+        fn nx_rumble(player: i32, left_low: f32, left_high: f32, right_low: f32, right_high: f32);
     }
-    // SAFETY: source/pad.c; four numbers.
+    // SAFETY: source/pad.c; five numbers.
     #[allow(unsafe_code)]
     unsafe {
-        nx_rumble(left.low, left.high, right.low, right.high);
+        nx_rumble(player as i32, left.low, left.high, right.low, right.high);
     }
 }
 
 #[cfg(test)]
-fn send(_left: Shake, _right: Shake) {}
+fn send(_player: usize, _hands: [Shake; 2]) {}

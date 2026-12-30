@@ -10,6 +10,7 @@
 
 int pod_main(void);
 void nx_tls_init(void);
+void nx_join_joycon(void);
 
 static FILE *s_log;
 
@@ -26,6 +27,7 @@ static void raylib_log(int level, const char *text, va_list args) {
 
 /* the last step of leaving: libnx closes the screen and the services after this */
 void userAppExit(void) {
+    nx_join_joycon();
     FILE *f = fopen(FOLDER "/exit.txt", "w");
     if (!f) return;
     fputs("libnx closing\n", f);

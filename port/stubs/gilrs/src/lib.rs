@@ -1,10 +1,19 @@
-//! The part of gilrs that open-pod uses, on top of libnx's pad: one controller (player 1 or
-//! handheld). Buttons are mapped by their printed names, so the Switch's A confirms.
+//! The part of gilrs that open-pod uses, on top of libnx's pads: two players' controllers, the first
+//! always there. Buttons are mapped by their printed names, so the Switch's A confirms.
 use std::collections::VecDeque;
 
 unsafe extern "C" {
-    /// Returns libnx's button bits and writes the two sticks (-32767..32767, up positive).
-    fn nx_pad(sticks: *mut i32) -> u64;
+    /// Writes two players' button bits (libnx's) and sticks, four numbers each (-32767..32767, up
+    /// positive), and returns how many of them have a controller. `race` is how many race, 0 in the
+    /// menus: one alone has every controller.
+    fn nx_pads(race: i32, buttons: *mut u64, sticks: *mut i32) -> i32;
+}
+
+static RACING: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// How many players race here, 0 in the menus: one alone has every controller.
+pub fn racing(players: i32) {
+    RACING.store(players, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -123,7 +132,8 @@ impl std::fmt::Display for Error {
 
 #[derive(Debug, Default)]
 pub struct Gilrs {
-    state: State,
+    states: [State; 2],
+    second: bool,
     events: VecDeque<Event>,
     read: bool,
 }
@@ -147,13 +157,37 @@ impl Gilrs {
     }
 
     fn update(&mut self) {
-        let mut sticks = [0_i32; 4];
-        // SAFETY: nx_pad writes four values.
-        let bits = unsafe { nx_pad(sticks.as_mut_ptr()) };
+        let race = RACING.load(std::sync::atomic::Ordering::Relaxed);
+        let (mut buttons, mut sticks) = ([0_u64; 2], [0_i32; 8]);
+        // SAFETY: nx_pads writes two and eight values.
+        let count = unsafe { nx_pads(race, buttons.as_mut_ptr(), sticks.as_mut_ptr()) };
+        let second = count > 1;
+        for player in 0..2 {
+            let id = GamepadId(player);
+            if player == 1 && second && !self.second {
+                self.second = true;
+                self.events.push_back(Event {
+                    id,
+                    event: EventType::Connected,
+                });
+            }
+            self.read_pad(id, buttons[player], &sticks[4 * player..4 * player + 4]);
+        }
+        if self.second && !second {
+            self.second = false;
+            self.events.push_back(Event {
+                id: GamepadId(1),
+                event: EventType::Disconnected,
+            });
+        }
+    }
+
+    fn read_pad(&mut self, id: GamepadId, bits: u64, sticks: &[i32]) {
+        let state = &mut self.states[id.0];
         for (index, &button) in BUTTONS.iter().enumerate() {
             let mask = 1_u64 << index;
-            let (now, before) = (bits & mask != 0, self.state.bits & mask != 0);
-            self.state.buttons[index] = ButtonData(if now { 1.0 } else { 0.0 });
+            let (now, before) = (bits & mask != 0, state.bits & mask != 0);
+            state.buttons[index] = ButtonData(if now { 1.0 } else { 0.0 });
             if now != before {
                 let code = Code(index as u8);
                 let event = if now {
@@ -161,14 +195,11 @@ impl Gilrs {
                 } else {
                     EventType::ButtonReleased(button, code)
                 };
-                self.events.push_back(Event {
-                    id: GamepadId(0),
-                    event,
-                });
+                self.events.push_back(Event { id, event });
             }
         }
-        self.state.bits = bits;
-        for (data, value) in self.state.sticks.iter_mut().zip(sticks) {
+        state.bits = bits;
+        for (data, &value) in state.sticks.iter_mut().zip(sticks) {
             *data = AxisData((value as f32 / 32767.0).clamp(-1.0, 1.0));
         }
     }
@@ -176,12 +207,12 @@ impl Gilrs {
     pub fn gamepad(&self, id: GamepadId) -> Gamepad<'_> {
         Gamepad {
             id,
-            state: &self.state,
+            state: &self.states[id.0.min(1)],
         }
     }
 
     pub fn gamepads(&self) -> impl Iterator<Item = (GamepadId, Gamepad<'_>)> {
-        std::iter::once((GamepadId(0), self.gamepad(GamepadId(0))))
+        (0..if self.second { 2 } else { 1 }).map(|k| (GamepadId(k), self.gamepad(GamepadId(k))))
     }
 }
 
@@ -237,5 +268,23 @@ impl<'a> Gamepad<'a> {
 
     pub fn value(&self, axis: Axis) -> f32 {
         self.axis_data(axis).map_or(0.0, AxisData::value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_pads_have_their_own_buttons() {
+        let mut gilrs = Gilrs::default();
+        gilrs.second = true;
+        gilrs.read_pad(GamepadId(1), 1, &[32767, 0, 0, 0]);
+        let pads: Vec<_> = gilrs.gamepads().map(|(_, pad)| pad).collect();
+        assert_eq!(pads.len(), 2);
+        assert!(!pads[0].is_pressed(Button::South) && pads[1].is_pressed(Button::South));
+        assert!(pads[1].value(Axis::LeftStickX) > 0.99);
+        assert_eq!(gilrs.events.len(), 1);
+        assert_eq!(gilrs.events[0].id, GamepadId(1));
     }
 }

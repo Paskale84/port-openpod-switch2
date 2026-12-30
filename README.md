@@ -17,9 +17,10 @@ and applies the changes. **No game files are included.** You need your own copy 
 - Vibration with sides: a hit is felt in the hand of the side it comes from, grass and dirt under the wheels that are on them
 - Right stick: down looks behind, left and right to the sides
 - Tracks and cars that the game's own lists do not name, as those of POD Gold, are added to the menus (see below)
-- Single controller
+- Two players on one screen (Main menu → Multi Player → SPLIT), each with a controller: Pro Controllers, pairs of Joy-Con, or one Joy-Con each held sideways.
+  Controller 1 is player 1, controller 2 is player 2; a single pair of Joy-Con is parted when the race starts
 
-Not available: internet races, second controller. Antialiasing is requested but the driver
+Not available: races over the network or the internet. Antialiasing is requested but the driver
 refused it at 4K, so the game falls back to none.
 
 ## Download
